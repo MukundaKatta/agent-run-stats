@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agent_run_stats import RunStats, ToolStats, TurnStats
 
 # ---------------------------------------------------------------------------
@@ -70,6 +72,12 @@ def test_turn_stats_to_dict():
     assert d["output_tokens"] == 40
     assert d["latency_ms"] == 500.0
     assert d["total_tokens"] == 120
+
+
+def test_turn_stats_to_dict_no_latency():
+    d = TurnStats(input_tokens=10, output_tokens=5).to_dict()
+    assert d["latency_ms"] is None
+    assert d["total_tokens"] == 15
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +162,16 @@ def test_record_error_creates_entry():
     assert ts.call_count == 0
 
 
+def test_error_rate_reflects_recorded_calls_and_errors():
+    stats = RunStats()
+    for _ in range(4):
+        stats.record_tool_call("web_search")
+    stats.record_error("web_search")
+    ts = stats.tool_stats("web_search")
+    assert ts is not None
+    assert ts.error_rate == 0.25
+
+
 def test_tool_stats_unknown_returns_none():
     stats = RunStats()
     assert stats.tool_stats("nonexistent") is None
@@ -206,7 +224,7 @@ def test_summarize_errors():
     assert summary.total_errors == 2
 
 
-def test_summarize_elapsed_ms_positive(monkeypatch):
+def test_summarize_elapsed_ms_positive():
     calls = [0.0, 1.5]  # start, summarize
     idx = 0
 
@@ -294,6 +312,27 @@ def test_summary_to_dict_by_tool():
     assert d["by_tool"]["x"]["call_count"] == 1
 
 
+def test_summary_to_dict_turns():
+    stats = RunStats()
+    stats.record_turn(input_tokens=10, output_tokens=5, latency_ms=120.0)
+    d = stats.summarize().to_dict()
+    assert d["turns"] == [
+        {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "latency_ms": 120.0,
+            "total_tokens": 15,
+        }
+    ]
+
+
+def test_summary_text_error_only_tool_shows_no_avg():
+    stats = RunStats()
+    stats.record_error("flaky")
+    text = stats.summarize().summary_text()
+    assert "flaky: calls=0 errors=1 avg_ms=None" in text
+
+
 # ---------------------------------------------------------------------------
 # RunStats — reset
 # ---------------------------------------------------------------------------
@@ -311,7 +350,7 @@ def test_reset_clears_state():
     assert stats.tool_stats("tool_a") is None
 
 
-def test_reset_resets_timer(monkeypatch):
+def test_reset_resets_timer():
     calls = [0.0, 2.0, 3.0]  # start, reset, summarize
     idx = 0
 
@@ -325,10 +364,3 @@ def test_reset_resets_timer(monkeypatch):
     stats.reset()
     summary = stats.summarize()
     assert summary.elapsed_ms == pytest.approx(1000.0, abs=1.0)
-
-
-# ---------------------------------------------------------------------------
-# imports needed for parametric tests
-# ---------------------------------------------------------------------------
-
-import pytest  # noqa: E402
